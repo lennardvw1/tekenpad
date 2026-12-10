@@ -103,6 +103,15 @@
       background: #fef2f2;
     }
 
+    .badge {
+      background: #e2e8f0;
+      color: var(--text-main);
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 0.1rem 0.4rem;
+      border-radius: 999px;
+    }
+
     .workspace {
       display: flex;
       flex: 1;
@@ -183,6 +192,123 @@
       max-height: 100%;
     }
 
+    /* Opgeslagen Galerij Modal / Paneel */
+    .modal-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.5);
+      display: none;
+      justify-content: center;
+      align-items: center;
+      z-index: 50;
+      padding: 1rem;
+    }
+
+    .modal-overlay.open {
+      display: flex;
+    }
+
+    .modal-card {
+      background: var(--panel-bg);
+      border-radius: 0.75rem;
+      width: 100%;
+      max-width: 760px;
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+      overflow: hidden;
+    }
+
+    .modal-header {
+      padding: 1rem 1.25rem;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .modal-header h2 {
+      font-size: 1.1rem;
+      font-weight: 700;
+    }
+
+    .modal-body {
+      padding: 1.25rem;
+      overflow-y: auto;
+      flex: 1;
+    }
+
+    .saved-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 1rem;
+    }
+
+    .saved-item {
+      border: 1px solid var(--border-color);
+      border-radius: 0.6rem;
+      overflow: hidden;
+      background: #f8fafc;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .saved-item:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+    }
+
+    .saved-thumb {
+      width: 100%;
+      height: 140px;
+      object-fit: contain;
+      background: #ffffff;
+      border-bottom: 1px solid var(--border-color);
+      padding: 0.4rem;
+    }
+
+    .saved-info {
+      padding: 0.65rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .saved-meta {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .saved-title {
+      font-weight: 600;
+      font-size: 0.88rem;
+      color: var(--text-main);
+    }
+
+    .saved-actions {
+      display: flex;
+      gap: 0.35rem;
+      flex-wrap: wrap;
+    }
+
+    .saved-actions button {
+      flex: 1;
+      justify-content: center;
+      padding: 0.35rem 0.5rem;
+      font-size: 0.78rem;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 3rem 1rem;
+      color: var(--text-muted);
+      font-size: 0.95rem;
+    }
+
     .status-toast {
       position: fixed;
       bottom: 1rem;
@@ -195,6 +321,7 @@
       opacity: 0;
       pointer-events: none;
       transition: opacity 0.25s ease;
+      z-index: 60;
     }
 
     .status-toast.show {
@@ -227,7 +354,8 @@
       <button id="btnUndo" title="Laatste actie ongedaan maken">↩️ Ongedaan maken</button>
       <button id="btnDelete" class="danger-btn" title="Geselecteerd figuur verwijderen">🗑️ Verwijder</button>
       <button id="btnClear" class="danger-btn" title="Hele canvas wissen">🧹 Wissen</button>
-      <button id="btnDownload" class="primary-btn" title="Opslaan als PNG afbeelding">💾 Opslaan</button>
+      <button id="btnOpenSaved" title="Bekijk je opgeslagen figuren">📁 Opgeslagen <span class="badge" id="savedCount">0</span></button>
+      <button id="btnSave" class="primary-btn" title="Opslaan in je overzicht">💾 Opslaan</button>
     </div>
   </header>
 
@@ -285,20 +413,38 @@
     </main>
   </div>
 
+  <!-- Overzicht Opgeslagen Figuren -->
+  <div class="modal-overlay" id="savedModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>📁 Opgeslagen Figuren</h2>
+        <button id="btnCloseSaved">✖️ Sluiten</button>
+      </div>
+      <div class="modal-body" id="savedListContainer">
+        <!-- Items worden dynamisch geladen -->
+      </div>
+    </div>
+  </div>
+
   <div class="status-toast" id="toast"></div>
 
   <script>
     const canvas = document.getElementById('drawCanvas');
     const ctx = canvas.getContext('2d');
     const container = document.getElementById('canvasContainer');
+    const STORAGE_KEY = 'figuur_maker_opgeslagen_v1';
 
     // State
     let shapes = [];
     let history = [];
+    let savedFigures = [];
     let currentTool = 'select';
     let isDrawing = false;
     let startX = 0;
     let startY = 0;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+    let isShiftDown = false;
     let currentShape = null;
     let selectedIndex = -1;
     let dragOffsetX = 0;
@@ -312,12 +458,40 @@
     const lineWidthVal = document.getElementById('lineWidthVal');
     const opacityInput = document.getElementById('opacity');
     const opacityVal = document.getElementById('opacityVal');
+    const savedCountBadge = document.getElementById('savedCount');
+    const savedModal = document.getElementById('savedModal');
+    const savedListContainer = document.getElementById('savedListContainer');
 
     function showToast(msg) {
       const toast = document.getElementById('toast');
       toast.textContent = msg;
       toast.classList.add('show');
-      setTimeout(() => toast.classList.remove('show'), 2200);
+      setTimeout(() => toast.classList.remove('show'), 2400);
+    }
+
+    function loadSavedFromStorage() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          savedFigures = JSON.parse(raw);
+        }
+      } catch (err) {
+        savedFigures = [];
+      }
+      updateSavedBadge();
+    }
+
+    function persistSavedToStorage() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(savedFigures));
+      } catch (err) {
+        // Fallback als localStorage geblokkeerd is: blijft bewaard in geheugen tijdens sessie
+      }
+      updateSavedBadge();
+    }
+
+    function updateSavedBadge() {
+      savedCountBadge.textContent = savedFigures.length;
     }
 
     function resizeCanvas() {
@@ -409,24 +583,22 @@
         ctx.closePath();
       } else if (s.type === 'star') {
         const spikes = 5;
-        const outerR = Math.min(rx, ry);
-        const innerR = outerR * 0.45;
+        const innerFactor = 0.45;
         let rot = (Math.PI / 2) * 3;
         const step = Math.PI / spikes;
-        ctx.moveTo(cx, cy - outerR);
+        ctx.moveTo(cx, cy - ry);
         for (let i = 0; i < spikes; i++) {
-          ctx.lineTo(cx + Math.cos(rot) * outerR, cy + Math.sin(rot) * outerR);
+          ctx.lineTo(cx + Math.cos(rot) * rx, cy + Math.sin(rot) * ry);
           rot += step;
-          ctx.lineTo(cx + Math.cos(rot) * innerR, cy + Math.sin(rot) * innerR);
+          ctx.lineTo(cx + Math.cos(rot) * (rx * innerFactor), cy + Math.sin(rot) * (ry * innerFactor));
           rot += step;
         }
         ctx.closePath();
       } else if (s.type === 'hexagon') {
-        const radius = Math.min(rx, ry);
         for (let i = 0; i < 6; i++) {
           const angle = (Math.PI / 3) * i - Math.PI / 2;
-          const px = cx + radius * Math.cos(angle);
-          const py = cy + radius * Math.sin(angle);
+          const px = cx + rx * Math.cos(angle);
+          const py = cy + ry * Math.sin(angle);
           if (i === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         }
@@ -494,10 +666,43 @@
       }
     }
 
+    function updateCurrentShapeEndpoint(x, y, shiftPressed) {
+      if (!currentShape) return;
+      if (currentShape.type === 'freehand') {
+        currentShape.points.push({ x, y });
+        return;
+      }
+
+      if (shiftPressed) {
+        const dx = x - currentShape.x1;
+        const dy = y - currentShape.y1;
+
+        if (currentShape.type === 'line') {
+          const angle = Math.atan2(dy, dx);
+          const snappedAngle = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
+          const dist = Math.hypot(dx, dy);
+          currentShape.x2 = currentShape.x1 + Math.cos(snappedAngle) * dist;
+          currentShape.y2 = currentShape.y1 + Math.sin(snappedAngle) * dist;
+        } else {
+          const size = Math.max(Math.abs(dx), Math.abs(dy));
+          currentShape.x2 = currentShape.x1 + (dx >= 0 ? size : -size);
+          currentShape.y2 = currentShape.y1 + (dy >= 0 ? size : -size);
+        }
+      } else {
+        currentShape.x2 = x;
+        currentShape.y2 = y;
+      }
+    }
+
     function startAction(e) {
       const { x, y } = getCoords(e);
       startX = x;
       startY = y;
+      lastPointerX = x;
+      lastPointerY = y;
+      if (typeof e.shiftKey === 'boolean') {
+        isShiftDown = e.shiftKey;
+      }
 
       if (currentTool === 'select') {
         selectedIndex = -1;
@@ -544,6 +749,11 @@
     function moveAction(e) {
       if (!isDrawing) return;
       const { x, y } = getCoords(e);
+      lastPointerX = x;
+      lastPointerY = y;
+      if (typeof e.shiftKey === 'boolean') {
+        isShiftDown = e.shiftKey;
+      }
 
       if (currentTool === 'select' && selectedIndex !== -1) {
         const dx = x - dragOffsetX;
@@ -564,12 +774,7 @@
       }
 
       if (currentShape) {
-        if (currentShape.type === 'freehand') {
-          currentShape.points.push({ x, y });
-        } else {
-          currentShape.x2 = x;
-          currentShape.y2 = y;
-        }
+        updateCurrentShapeEndpoint(x, y, isShiftDown);
         render();
       }
     }
@@ -588,6 +793,27 @@
         render();
       }
     }
+
+    // Shift key live toggle while drawing
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Shift' && !isShiftDown) {
+        isShiftDown = true;
+        if (isDrawing && currentShape && currentShape.type !== 'freehand') {
+          updateCurrentShapeEndpoint(lastPointerX, lastPointerY, true);
+          render();
+        }
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'Shift' && isShiftDown) {
+        isShiftDown = false;
+        if (isDrawing && currentShape && currentShape.type !== 'freehand') {
+          updateCurrentShapeEndpoint(lastPointerX, lastPointerY, false);
+          render();
+        }
+      }
+    });
 
     // Mouse & Touch listeners
     canvas.addEventListener('mousedown', startAction);
@@ -650,20 +876,139 @@
       }
     });
 
-    document.getElementById('btnDownload').addEventListener('click', () => {
+    // Opslaan in 'Opgeslagen' galerij
+    document.getElementById('btnSave').addEventListener('click', () => {
+      if (shapes.length === 0) {
+        showToast('Teken eerst een figuur om op te slaan');
+        return;
+      }
       const prevSelected = selectedIndex;
       selectedIndex = -1;
       render();
-      const link = document.createElement('a');
-      link.download = 'mijn-figuur.png';
-      link.href = canvas.toDataURL('image/png');
-      link.click();
+
+      const dataUrl = canvas.toDataURL('image/png');
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+      const dateStr = now.toLocaleDateString('nl-NL', { day: '2-digit', month: '2-digit' });
+
+      const newEntry = {
+        id: Date.now(),
+        name: `Figuur #${savedFigures.length + 1}`,
+        createdAt: `${dateStr} om ${timeStr}`,
+        image: dataUrl,
+        shapesData: JSON.parse(JSON.stringify(shapes))
+      };
+
+      savedFigures.unshift(newEntry);
+      persistSavedToStorage();
+
       selectedIndex = prevSelected;
       render();
-      showToast('Afbeelding gedownload!');
+      showToast('Opgeslagen! Bekijk hem bij 📁 Opgeslagen');
     });
 
-    window.onload = resizeCanvas;
+    // Opgeslagen overzicht openen en sluiten
+    function renderSavedGallery() {
+      if (savedFigures.length === 0) {
+        savedListContainer.innerHTML = '<div class="empty-state">Je hebt nog geen figuren opgeslagen.<br>Teken iets op het canvas en klik op <strong>💾 Opslaan</strong>!</div>';
+        return;
+      }
+
+      savedListContainer.innerHTML = '';
+      const grid = document.createElement('div');
+      grid.className = 'saved-grid';
+
+      savedFigures.forEach((item, index) => {
+        const card = document.createElement('div');
+        card.className = 'saved-item';
+
+        const img = document.createElement('img');
+        img.className = 'saved-thumb';
+        img.src = item.image;
+        img.alt = item.name;
+
+        const info = document.createElement('div');
+        info.className = 'saved-info';
+
+        const title = document.createElement('div');
+        title.className = 'saved-title';
+        title.textContent = item.name;
+
+        const meta = document.createElement('div');
+        meta.className = 'saved-meta';
+        meta.textContent = `${item.createdAt} • ${item.shapesData.length} vorm(en)`;
+
+        const actions = document.createElement('div');
+        actions.className = 'saved-actions';
+
+        const btnLoad = document.createElement('button');
+        btnLoad.className = 'primary-btn';
+        btnLoad.textContent = '✏️ Openen';
+        btnLoad.addEventListener('click', () => {
+          saveHistory();
+          shapes = JSON.parse(JSON.stringify(item.shapesData));
+          selectedIndex = -1;
+          render();
+          savedModal.classList.remove('open');
+          showToast(`${item.name} geladen op canvas`);
+        });
+
+        const btnDl = document.createElement('button');
+        btnDl.textContent = '⬇️ PNG';
+        btnDl.title = 'Downloaden als PNG';
+        btnDl.addEventListener('click', () => {
+          const link = document.createElement('a');
+          link.download = `${item.name.toLowerCase().replace(/[^a-z0-9]/g, '-')}.png`;
+          link.href = item.image;
+          link.click();
+        });
+
+        const btnDel = document.createElement('button');
+        btnDel.className = 'danger-btn';
+        btnDel.textContent = '🗑️';
+        btnDel.title = 'Verwijderen uit opgeslagen';
+        btnDel.addEventListener('click', () => {
+          savedFigures.splice(index, 1);
+          persistSavedToStorage();
+          renderSavedGallery();
+          showToast('Verwijderd uit opgeslagen');
+        });
+
+        actions.appendChild(btnLoad);
+        actions.appendChild(btnDl);
+        actions.appendChild(btnDel);
+
+        info.appendChild(title);
+        info.appendChild(meta);
+        info.appendChild(actions);
+
+        card.appendChild(img);
+        card.appendChild(info);
+        grid.appendChild(card);
+      });
+
+      savedListContainer.appendChild(grid);
+    }
+
+    document.getElementById('btnOpenSaved').addEventListener('click', () => {
+      renderSavedGallery();
+      savedModal.classList.add('open');
+    });
+
+    document.getElementById('btnCloseSaved').addEventListener('click', () => {
+      savedModal.classList.remove('open');
+    });
+
+    savedModal.addEventListener('click', (e) => {
+      if (e.target === savedModal) {
+        savedModal.classList.remove('open');
+      }
+    });
+
+    window.onload = () => {
+      loadSavedFromStorage();
+      resizeCanvas();
+    };
   </script>
 </body>
 </html>
