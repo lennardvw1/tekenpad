@@ -148,6 +148,13 @@
       padding: 0.6rem 0.5rem;
     }
 
+    .full-width-btn {
+      width: 100%;
+      justify-content: center;
+      margin-top: 0.5rem;
+      padding: 0.6rem 0.5rem;
+    }
+
     .prop-row {
       display: flex;
       align-items: center;
@@ -373,6 +380,8 @@
           <button class="tool-btn" data-tool="line">📏 Lijn</button>
           <button class="tool-btn" data-tool="freehand">✏️ Vrij</button>
         </div>
+        <button id="btnUploadPhoto" class="full-width-btn" title="Kies een foto vanaf je apparaat">🖼️ Foto openen</button>
+        <input type="file" id="photoFileInput" accept="image/*" style="display: none;">
       </div>
 
       <div class="control-group">
@@ -434,6 +443,9 @@
     const container = document.getElementById('canvasContainer');
     const STORAGE_KEY = 'figuur_maker_opgeslagen_v1';
 
+    // Cache voor geladen afbeeldingen
+    const imageCache = new Map();
+
     // State
     let shapes = [];
     let history = [];
@@ -450,6 +462,21 @@
     let dragOffsetX = 0;
     let dragOffsetY = 0;
 
+    // Transform / vervorm / draai status voor geselecteerde vorm
+    let activeHandle = null; // 'nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w', 'rotate'
+    let hoveredHandle = null;
+    let transformOrigBox = null;
+    let transformOrigShape = null;
+    let handleGrabOffsetX = 0;
+    let handleGrabOffsetY = 0;
+    let rotateStartPointerAngle = 0;
+    let rotateOrigShapeAngle = 0;
+
+    const SELECTION_PAD = 12;
+    const HANDLE_SIZE = 12;
+    const ROTATE_OFFSET = 28;
+    const ROTATE_RADIUS = 11;
+
     // Controls
     const fillColorInput = document.getElementById('fillColor');
     const noFillInput = document.getElementById('noFill');
@@ -461,12 +488,26 @@
     const savedCountBadge = document.getElementById('savedCount');
     const savedModal = document.getElementById('savedModal');
     const savedListContainer = document.getElementById('savedListContainer');
+    const btnUploadPhoto = document.getElementById('btnUploadPhoto');
+    const photoFileInput = document.getElementById('photoFileInput');
 
     function showToast(msg) {
       const toast = document.getElementById('toast');
       toast.textContent = msg;
       toast.classList.add('show');
       setTimeout(() => toast.classList.remove('show'), 2400);
+    }
+
+    function getCachedImage(src) {
+      if (!src) return null;
+      if (imageCache.has(src)) {
+        return imageCache.get(src);
+      }
+      const img = new Image();
+      img.onload = () => render();
+      img.src = src;
+      imageCache.set(src, img);
+      return img;
     }
 
     function loadSavedFromStorage() {
@@ -511,16 +552,85 @@
       if (history.length > 30) history.shift();
     }
 
+    function setActiveTool(toolName) {
+      document.querySelectorAll('.tool-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.tool === toolName);
+      });
+      currentTool = toolName;
+      hoveredHandle = null;
+      if (toolName !== 'select') {
+        selectedIndex = -1;
+      }
+      canvas.style.cursor = currentTool === 'select' ? 'default' : 'crosshair';
+      render();
+    }
+
     // Tool switching
     document.querySelectorAll('.tool-btn').forEach(btn => {
       btn.addEventListener('click', () => {
-        document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        currentTool = btn.dataset.tool;
-        selectedIndex = -1;
-        canvas.style.cursor = currentTool === 'select' ? 'default' : 'crosshair';
-        render();
+        setActiveTool(btn.dataset.tool);
       });
+    });
+
+    // Foto openen vanuit bestand
+    btnUploadPhoto.addEventListener('click', () => {
+      photoFileInput.click();
+    });
+
+    photoFileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const dataUrl = event.target.result;
+        const img = new Image();
+        img.onload = () => {
+          imageCache.set(dataUrl, img);
+          saveHistory();
+
+          // Schaal foto netjes zodat hij goed op het canvas past
+          const maxW = canvas.width * 0.65;
+          const maxH = canvas.height * 0.65;
+          let drawW = img.width;
+          let drawH = img.height;
+
+          if (drawW > maxW || drawH > maxH) {
+            const ratio = Math.min(maxW / drawW, maxH / drawH);
+            drawW *= ratio;
+            drawH *= ratio;
+          }
+
+          const x1 = (canvas.width - drawW) / 2;
+          const y1 = (canvas.height - drawH) / 2;
+
+          shapes.push({
+            type: 'image',
+            src: dataUrl,
+            x1: x1,
+            y1: y1,
+            x2: x1 + drawW,
+            y2: y1 + drawH,
+            rotation: 0,
+            fillColor: fillColorInput.value,
+            noFill: true,
+            strokeColor: strokeColorInput.value,
+            lineWidth: 0,
+            opacity: 1
+          });
+
+          // Direct naar verplaatsen/vervormen schakelen en foto selecteren
+          setActiveTool('select');
+          selectedIndex = shapes.length - 1;
+          opacityInput.value = 100;
+          opacityVal.textContent = '100';
+          render();
+          showToast('Foto toegevoegd! Gebruik de vierkantjes om te vervormen of het rondje om te draaien');
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+      photoFileInput.value = '';
     });
 
     // Live property updates for selected shape
@@ -542,15 +652,112 @@
       el.addEventListener('input', updateSelectedProps);
     });
 
-    // Coordinate helper for mouse & touch
+    // Coordinate helper voor muis & touch (inclusief schaalcorrectie tussen scherm en canvas)
     function getCoords(e) {
       const rect = canvas.getBoundingClientRect();
       const clientX = e.touches ? e.touches[0].clientX : e.clientX;
       const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+      const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
       return {
-        x: clientX - rect.left,
-        y: clientY - rect.top
+        x: (clientX - rect.left) * scaleX,
+        y: (clientY - rect.top) * scaleY
       };
+    }
+
+    // Rotatie-hulpfuncties rondom middelpunt van het object
+    function rotatePoint(px, py, cx, cy, angle) {
+      if (!angle) return { x: px, y: py };
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const dx = px - cx;
+      const dy = py - cy;
+      return {
+        x: cx + dx * cos - dy * sin,
+        y: cy + dx * sin + dy * cos
+      };
+    }
+
+    function toLocalPoint(s, x, y) {
+      const box = getBoundingBox(s);
+      const cx = (box.minX + box.maxX) / 2;
+      const cy = (box.minY + box.maxY) / 2;
+      return rotatePoint(x, y, cx, cy, -(s.rotation || 0));
+    }
+
+    function getHandlesForBox(box) {
+      const left = box.minX - SELECTION_PAD;
+      const right = box.maxX + SELECTION_PAD;
+      const top = box.minY - SELECTION_PAD;
+      const bottom = box.maxY + SELECTION_PAD;
+      const midX = (left + right) / 2;
+      const midY = (top + bottom) / 2;
+
+      return [
+        { id: 'nw', x: left, y: top, cursor: 'nwse-resize' },
+        { id: 'n',  x: midX, y: top, cursor: 'ns-resize' },
+        { id: 'ne', x: right, y: top, cursor: 'nesw-resize' },
+        { id: 'e',  x: right, y: midY, cursor: 'ew-resize' },
+        { id: 'se', x: right, y: bottom, cursor: 'nwse-resize' },
+        { id: 's',  x: midX, y: bottom, cursor: 'ns-resize' },
+        { id: 'sw', x: left, y: bottom, cursor: 'nesw-resize' },
+        { id: 'w',  x: left, y: midY, cursor: 'ew-resize' },
+        { id: 'rotate', x: midX, y: top - ROTATE_OFFSET, cursor: 'grab' }
+      ];
+    }
+
+    function hitTestHandles(s, x, y) {
+      const box = getBoundingBox(s);
+      const local = toLocalPoint(s, x, y);
+      const handles = getHandlesForBox(box);
+      for (const h of handles) {
+        if (h.id === 'rotate') {
+          if (Math.hypot(local.x - h.x, local.y - h.y) <= ROTATE_RADIUS + 4) {
+            return h;
+          }
+        } else {
+          const hitRadius = 11;
+          if (Math.abs(local.x - h.x) <= hitRadius && Math.abs(local.y - h.y) <= hitRadius) {
+            return h;
+          }
+        }
+      }
+      return null;
+    }
+
+    // Teken een rond draai-icoontje boven het selectiekader
+    function drawRotateHandle(x, y, isHighlighted) {
+      ctx.save();
+      ctx.translate(x, y);
+
+      // Ronde badge
+      ctx.beginPath();
+      ctx.arc(0, 0, ROTATE_RADIUS, 0, Math.PI * 2);
+      ctx.fillStyle = isHighlighted ? '#10b981' : '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = isHighlighted ? '#047857' : '#10b981';
+      ctx.stroke();
+
+      // Gebogen draaipijl symbool binnenin
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.2, -Math.PI * 0.75, Math.PI * 0.85);
+      ctx.strokeStyle = isHighlighted ? '#ffffff' : '#059669';
+      ctx.lineWidth = 1.7;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Pijlpunt
+      const endAngle = Math.PI * 0.85;
+      const ax = Math.cos(endAngle) * 5.2;
+      const ay = Math.sin(endAngle) * 5.2;
+      ctx.beginPath();
+      ctx.moveTo(ax - 2.6, ay - 0.8);
+      ctx.lineTo(ax, ay);
+      ctx.lineTo(ax + 1.2, ay - 2.6);
+      ctx.stroke();
+
+      ctx.restore();
     }
 
     // Draw individual shape
@@ -563,6 +770,17 @@
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
+      const box = getBoundingBox(s);
+      const boxCx = (box.minX + box.maxX) / 2;
+      const boxCy = (box.minY + box.maxY) / 2;
+      const rotation = s.rotation || 0;
+
+      if (rotation !== 0) {
+        ctx.translate(boxCx, boxCy);
+        ctx.rotate(rotation);
+        ctx.translate(-boxCx, -boxCy);
+      }
+
       const w = s.x2 - s.x1;
       const h = s.y2 - s.y1;
       const cx = s.x1 + w / 2;
@@ -570,64 +788,118 @@
       const rx = Math.abs(w / 2);
       const ry = Math.abs(h / 2);
 
-      ctx.beginPath();
+      if (s.type === 'image') {
+        const img = getCachedImage(s.src);
+        const drawX = Math.min(s.x1, s.x2);
+        const drawY = Math.min(s.y1, s.y2);
+        const drawW = Math.abs(w);
+        const drawH = Math.abs(h);
 
-      if (s.type === 'rect') {
-        ctx.rect(s.x1, s.y1, w, h);
-      } else if (s.type === 'circle') {
-        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-      } else if (s.type === 'triangle') {
-        ctx.moveTo(cx, s.y1);
-        ctx.lineTo(s.x2, s.y2);
-        ctx.lineTo(s.x1, s.y2);
-        ctx.closePath();
-      } else if (s.type === 'star') {
-        const spikes = 5;
-        const innerFactor = 0.45;
-        let rot = (Math.PI / 2) * 3;
-        const step = Math.PI / spikes;
-        ctx.moveTo(cx, cy - ry);
-        for (let i = 0; i < spikes; i++) {
-          ctx.lineTo(cx + Math.cos(rot) * rx, cy + Math.sin(rot) * ry);
-          rot += step;
-          ctx.lineTo(cx + Math.cos(rot) * (rx * innerFactor), cy + Math.sin(rot) * (ry * innerFactor));
-          rot += step;
+        // Spiegel indien negatief geschaald
+        ctx.save();
+        ctx.translate(drawX + (w < 0 ? drawW : 0), drawY + (h < 0 ? drawH : 0));
+        ctx.scale(w < 0 ? -1 : 1, h < 0 ? -1 : 1);
+        if (img && img.complete && img.naturalWidth > 0) {
+          ctx.drawImage(img, 0, 0, drawW, drawH);
+        } else {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(0, 0, drawW, drawH);
         }
-        ctx.closePath();
-      } else if (s.type === 'hexagon') {
-        for (let i = 0; i < 6; i++) {
-          const angle = (Math.PI / 3) * i - Math.PI / 2;
-          const px = cx + rx * Math.cos(angle);
-          const py = cy + ry * Math.sin(angle);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+        ctx.restore();
+
+        if (s.lineWidth > 0) {
+          ctx.strokeRect(drawX, drawY, drawW, drawH);
         }
-        ctx.closePath();
-      } else if (s.type === 'line') {
-        ctx.moveTo(s.x1, s.y1);
-        ctx.lineTo(s.x2, s.y2);
-      } else if (s.type === 'freehand' && s.points && s.points.length > 0) {
-        ctx.moveTo(s.points[0].x, s.points[0].y);
-        for (let i = 1; i < s.points.length; i++) {
-          ctx.lineTo(s.points[i].x, s.points[i].y);
+      } else {
+        ctx.beginPath();
+
+        if (s.type === 'rect') {
+          ctx.rect(s.x1, s.y1, w, h);
+        } else if (s.type === 'circle') {
+          ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        } else if (s.type === 'triangle') {
+          ctx.moveTo(cx, s.y1);
+          ctx.lineTo(s.x2, s.y2);
+          ctx.lineTo(s.x1, s.y2);
+          ctx.closePath();
+        } else if (s.type === 'star') {
+          const spikes = 5;
+          const innerFactor = 0.45;
+          let rot = (Math.PI / 2) * 3;
+          const step = Math.PI / spikes;
+          ctx.moveTo(cx, cy - ry);
+          for (let i = 0; i < spikes; i++) {
+            ctx.lineTo(cx + Math.cos(rot) * rx, cy + Math.sin(rot) * ry);
+            rot += step;
+            ctx.lineTo(cx + Math.cos(rot) * (rx * innerFactor), cy + Math.sin(rot) * (ry * innerFactor));
+            rot += step;
+          }
+          ctx.closePath();
+        } else if (s.type === 'hexagon') {
+          for (let i = 0; i < 6; i++) {
+            const angle = (Math.PI / 3) * i - Math.PI / 2;
+            const px = cx + rx * Math.cos(angle);
+            const py = cy + ry * Math.sin(angle);
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+        } else if (s.type === 'line') {
+          ctx.moveTo(s.x1, s.y1);
+          ctx.lineTo(s.x2, s.y2);
+        } else if (s.type === 'freehand' && s.points && s.points.length > 0) {
+          ctx.moveTo(s.points[0].x, s.points[0].y);
+          for (let i = 1; i < s.points.length; i++) {
+            ctx.lineTo(s.points[i].x, s.points[i].y);
+          }
+        }
+
+        if (!s.noFill && s.type !== 'line' && s.type !== 'freehand') {
+          ctx.fill();
+        }
+        if (s.lineWidth > 0) {
+          ctx.stroke();
         }
       }
 
-      if (!s.noFill && s.type !== 'line' && s.type !== 'freehand') {
-        ctx.fill();
-      }
-      if (s.lineWidth > 0) {
-        ctx.stroke();
-      }
-
-      // Selection bounding box
+      // Selectiekader + 8 vierkantjes om te vervormen + 1 rond draai-icoontje erboven
       if (isSelected) {
         ctx.globalAlpha = 1;
         ctx.strokeStyle = '#3b82f6';
         ctx.lineWidth = 1.5;
         ctx.setLineDash([5, 5]);
-        const box = getBoundingBox(s);
-        ctx.strokeRect(box.minX - 6, box.minY - 6, (box.maxX - box.minX) + 12, (box.maxY - box.minY) + 12);
+        const selLeft = box.minX - SELECTION_PAD;
+        const selTop = box.minY - SELECTION_PAD;
+        const selW = (box.maxX - box.minX) + SELECTION_PAD * 2;
+        const selH = (box.maxY - box.minY) + SELECTION_PAD * 2;
+        ctx.strokeRect(selLeft, selTop, selW, selH);
+
+        // Verbindingslijn naar het draai-icoontje
+        const topMidX = selLeft + selW / 2;
+        ctx.setLineDash([]);
+        ctx.strokeStyle = '#10b981';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(topMidX, selTop);
+        ctx.lineTo(topMidX, selTop - ROTATE_OFFSET + ROTATE_RADIUS);
+        ctx.stroke();
+
+        const handles = getHandlesForBox(box);
+        const half = HANDLE_SIZE / 2;
+        handles.forEach(hdl => {
+          const isHighlighted = activeHandle === hdl.id || hoveredHandle === hdl.id;
+          if (hdl.id === 'rotate') {
+            drawRotateHandle(hdl.x, hdl.y, isHighlighted);
+          } else {
+            ctx.fillStyle = isHighlighted ? '#3b82f6' : '#ffffff';
+            ctx.strokeStyle = isHighlighted ? '#1d4ed8' : '#3b82f6';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.rect(hdl.x - half, hdl.y - half, HANDLE_SIZE, HANDLE_SIZE);
+            ctx.fill();
+            ctx.stroke();
+          }
+        });
       }
 
       ctx.restore();
@@ -654,8 +926,9 @@
 
     function hitTest(s, x, y) {
       const box = getBoundingBox(s);
-      const pad = 10;
-      return x >= box.minX - pad && x <= box.maxX + pad && y >= box.minY - pad && y <= box.maxY + pad;
+      const local = toLocalPoint(s, x, y);
+      const pad = 6;
+      return local.x >= box.minX - pad && local.x <= box.maxX + pad && local.y >= box.minY - pad && local.y <= box.maxY + pad;
     }
 
     function render() {
@@ -694,6 +967,104 @@
       }
     }
 
+    function applyRotateTransform(rawX, rawY, shiftPressed) {
+      if (selectedIndex === -1 || !transformOrigBox) return;
+      const s = shapes[selectedIndex];
+      const cx = (transformOrigBox.minX + transformOrigBox.maxX) / 2;
+      const cy = (transformOrigBox.minY + transformOrigBox.maxY) / 2;
+      const currentPointerAngle = Math.atan2(rawY - cy, rawX - cx);
+      let newAngle = rotateOrigShapeAngle + (currentPointerAngle - rotateStartPointerAngle);
+
+      // Met Shift klikt de hoek netjes vast op stappen van 15 graden
+      if (shiftPressed) {
+        const step = Math.PI / 12; // 15 graden
+        newAngle = Math.round(newAngle / step) * step;
+      }
+      s.rotation = newAngle;
+    }
+
+    function applyHandleTransform(rawX, rawY, shiftPressed) {
+      if (!activeHandle || !transformOrigBox || !transformOrigShape || selectedIndex === -1) return;
+
+      if (activeHandle === 'rotate') {
+        applyRotateTransform(rawX, rawY, shiftPressed);
+        return;
+      }
+
+      const s = shapes[selectedIndex];
+      const orig = transformOrigBox;
+      const origCx = (orig.minX + orig.maxX) / 2;
+      const origCy = (orig.minY + orig.maxY) / 2;
+      const rot = transformOrigShape.rotation || 0;
+
+      // Zet de muispositie terug naar het lokale assenstelsel van de vorm
+      const localPointer = rotatePoint(rawX, rawY, origCx, origCy, -rot);
+      const x = localPointer.x - handleGrabOffsetX;
+      const y = localPointer.y - handleGrabOffsetY;
+
+      let newMinX = orig.minX;
+      let newMaxX = orig.maxX;
+      let newMinY = orig.minY;
+      let newMaxY = orig.maxY;
+
+      if (activeHandle.includes('w')) newMinX = x;
+      if (activeHandle.includes('e')) newMaxX = x;
+      if (activeHandle.includes('n')) newMinY = y;
+      if (activeHandle.includes('s')) newMaxY = y;
+
+      // Houd verhouding vast als Shift is ingedrukt bij hoek-vierkantjes
+      if (shiftPressed && activeHandle.length === 2) {
+        const origW = Math.max(1, orig.maxX - orig.minX);
+        const origH = Math.max(1, orig.maxY - orig.minY);
+        const aspect = origW / origH;
+
+        let curW = newMaxX - newMinX;
+        let curH = newMaxY - newMinY;
+
+        if (Math.abs(curW) / aspect > Math.abs(curH)) {
+          const targetH = (Math.abs(curW) / aspect) * (curH >= 0 ? 1 : -1);
+          if (activeHandle.includes('n')) newMinY = newMaxY - targetH;
+          else newMaxY = newMinY + targetH;
+        } else {
+          const targetW = (Math.abs(curH) * aspect) * (curW >= 0 ? 1 : -1);
+          if (activeHandle.includes('w')) newMinX = newMaxX - targetW;
+          else newMaxX = newMinX + targetW;
+        }
+      }
+
+      // Compenseer het verschoven middelpunt bij een gedraaid object zodat de tegenovergestelde rand op zijn plek blijft
+      const newLocalCx = (newMinX + newMaxX) / 2;
+      const newLocalCy = (newMinY + newMaxY) / 2;
+      const shiftedWorldCenter = rotatePoint(newLocalCx, newLocalCy, origCx, origCy, rot);
+      const shiftX = shiftedWorldCenter.x - newLocalCx;
+      const shiftY = shiftedWorldCenter.y - newLocalCy;
+
+      const finalMinX = newMinX + shiftX;
+      const finalMaxX = newMaxX + shiftX;
+      const finalMinY = newMinY + shiftY;
+      const finalMaxY = newMaxY + shiftY;
+
+      const oldW = orig.maxX - orig.minX;
+      const oldH = orig.maxY - orig.minY;
+      const newW = finalMaxX - finalMinX;
+      const newH = finalMaxY - finalMinY;
+
+      if (s.type === 'freehand' && transformOrigShape.points) {
+        s.points = transformOrigShape.points.map(pt => {
+          const nx = oldW !== 0 ? finalMinX + ((pt.x - orig.minX) / oldW) * newW : finalMinX;
+          const ny = oldH !== 0 ? finalMinY + ((pt.y - orig.minY) / oldH) * newH : finalMinY;
+          return { x: nx, y: ny };
+        });
+      } else {
+        const mapX = (val) => oldW !== 0 ? finalMinX + ((val - orig.minX) / oldW) * newW : finalMinX;
+        const mapY = (val) => oldH !== 0 ? finalMinY + ((val - orig.minY) / oldH) * newH : finalMinY;
+        s.x1 = mapX(transformOrigShape.x1);
+        s.x2 = mapX(transformOrigShape.x2);
+        s.y1 = mapY(transformOrigShape.y1);
+        s.y2 = mapY(transformOrigShape.y2);
+      }
+    }
+
     function startAction(e) {
       const { x, y } = getCoords(e);
       startX = x;
@@ -705,18 +1076,48 @@
       }
 
       if (currentTool === 'select') {
+        // 1. Controleer eerst de hendels (8 vervorm-vierkantjes + rond draai-icoontje)
+        if (selectedIndex !== -1 && shapes[selectedIndex]) {
+          const hitHdl = hitTestHandles(shapes[selectedIndex], x, y);
+          if (hitHdl) {
+            saveHistory();
+            activeHandle = hitHdl.id;
+            transformOrigBox = getBoundingBox(shapes[selectedIndex]);
+            transformOrigShape = JSON.parse(JSON.stringify(shapes[selectedIndex]));
+
+            if (hitHdl.id === 'rotate') {
+              const cx = (transformOrigBox.minX + transformOrigBox.maxX) / 2;
+              const cy = (transformOrigBox.minY + transformOrigBox.maxY) / 2;
+              rotateStartPointerAngle = Math.atan2(y - cy, x - cx);
+              rotateOrigShapeAngle = shapes[selectedIndex].rotation || 0;
+              canvas.style.cursor = 'grabbing';
+            } else {
+              const local = toLocalPoint(shapes[selectedIndex], x, y);
+              const edgeX = hitHdl.id.includes('w') ? transformOrigBox.minX : (hitHdl.id.includes('e') ? transformOrigBox.maxX : hitHdl.x);
+              const edgeY = hitHdl.id.includes('n') ? transformOrigBox.minY : (hitHdl.id.includes('s') ? transformOrigBox.maxY : hitHdl.y);
+              handleGrabOffsetX = local.x - edgeX;
+              handleGrabOffsetY = local.y - edgeY;
+            }
+            isDrawing = true;
+            render();
+            return;
+          }
+        }
+
+        // 2. Anders selecteer een object om te verplaatsen
+        activeHandle = null;
         selectedIndex = -1;
         for (let i = shapes.length - 1; i >= 0; i--) {
           if (hitTest(shapes[i], x, y)) {
             selectedIndex = i;
             const s = shapes[i];
-            fillColorInput.value = s.fillColor;
-            noFillInput.checked = s.noFill;
-            strokeColorInput.value = s.strokeColor;
-            lineWidthInput.value = s.lineWidth;
-            lineWidthVal.textContent = s.lineWidth;
-            opacityInput.value = Math.round(s.opacity * 100);
-            opacityVal.textContent = Math.round(s.opacity * 100);
+            fillColorInput.value = s.fillColor || '#3b82f6';
+            noFillInput.checked = !!s.noFill;
+            strokeColorInput.value = s.strokeColor || '#1e293b';
+            lineWidthInput.value = s.lineWidth ?? 3;
+            lineWidthVal.textContent = s.lineWidth ?? 3;
+            opacityInput.value = Math.round((s.opacity ?? 1) * 100);
+            opacityVal.textContent = Math.round((s.opacity ?? 1) * 100);
             saveHistory();
             isDrawing = true;
             dragOffsetX = x;
@@ -736,6 +1137,7 @@
         y1: y,
         x2: x,
         y2: y,
+        rotation: 0,
         points: currentTool === 'freehand' ? [{ x, y }] : null,
         fillColor: fillColorInput.value,
         noFill: noFillInput.checked,
@@ -747,7 +1149,6 @@
     }
 
     function moveAction(e) {
-      if (!isDrawing) return;
       const { x, y } = getCoords(e);
       lastPointerX = x;
       lastPointerY = y;
@@ -755,7 +1156,40 @@
         isShiftDown = e.shiftKey;
       }
 
+      // Cursor & visuele highlight op de hendels bij hoveren
+      if (!isDrawing && currentTool === 'select') {
+        let newHovered = null;
+        if (selectedIndex !== -1 && shapes[selectedIndex]) {
+          const hitHdl = hitTestHandles(shapes[selectedIndex], x, y);
+          if (hitHdl) {
+            newHovered = hitHdl.id;
+            canvas.style.cursor = hitHdl.cursor;
+          } else if (hitTest(shapes[selectedIndex], x, y)) {
+            canvas.style.cursor = 'move';
+          } else {
+            const hoveringOther = shapes.some(s => hitTest(s, x, y));
+            canvas.style.cursor = hoveringOther ? 'move' : 'default';
+          }
+        } else {
+          const hoveringAny = shapes.some(s => hitTest(s, x, y));
+          canvas.style.cursor = hoveringAny ? 'move' : 'default';
+        }
+
+        if (newHovered !== hoveredHandle) {
+          hoveredHandle = newHovered;
+          render();
+        }
+      }
+
+      if (!isDrawing) return;
+
       if (currentTool === 'select' && selectedIndex !== -1) {
+        if (activeHandle) {
+          applyHandleTransform(x, y, isShiftDown);
+          render();
+          return;
+        }
+
         const dx = x - dragOffsetX;
         const dy = y - dragOffsetY;
         const s = shapes[selectedIndex];
@@ -782,6 +1216,9 @@
     function endAction() {
       if (!isDrawing) return;
       isDrawing = false;
+      activeHandle = null;
+      transformOrigBox = null;
+      transformOrigShape = null;
 
       if (currentShape) {
         const w = Math.abs(currentShape.x2 - currentShape.x1);
@@ -790,17 +1227,22 @@
           shapes.push(currentShape);
         }
         currentShape = null;
-        render();
       }
+      render();
     }
 
-    // Shift key live toggle while drawing
+    // Shift key live toggle while drawing, resizing or rotating
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Shift' && !isShiftDown) {
         isShiftDown = true;
-        if (isDrawing && currentShape && currentShape.type !== 'freehand') {
-          updateCurrentShapeEndpoint(lastPointerX, lastPointerY, true);
-          render();
+        if (isDrawing) {
+          if (currentShape && currentShape.type !== 'freehand') {
+            updateCurrentShapeEndpoint(lastPointerX, lastPointerY, true);
+            render();
+          } else if (currentTool === 'select' && activeHandle) {
+            applyHandleTransform(lastPointerX, lastPointerY, true);
+            render();
+          }
         }
       }
     });
@@ -808,9 +1250,14 @@
     window.addEventListener('keyup', (e) => {
       if (e.key === 'Shift' && isShiftDown) {
         isShiftDown = false;
-        if (isDrawing && currentShape && currentShape.type !== 'freehand') {
-          updateCurrentShapeEndpoint(lastPointerX, lastPointerY, false);
-          render();
+        if (isDrawing) {
+          if (currentShape && currentShape.type !== 'freehand') {
+            updateCurrentShapeEndpoint(lastPointerX, lastPointerY, false);
+            render();
+          } else if (currentTool === 'select' && activeHandle) {
+            applyHandleTransform(lastPointerX, lastPointerY, false);
+            render();
+          }
         }
       }
     });
