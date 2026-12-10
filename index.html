@@ -1,0 +1,671 @@
+# Interactieve Figuur Maker
+
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Interactieve Figuur Maker</title>
+  <style>
+    :root {
+      --bg-color: #f8fafc;
+      --panel-bg: #ffffff;
+      --border-color: #e2e8f0;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --text-main: #1e293b;
+      --text-muted: #64748b;
+      --danger: #ef4444;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    body {
+      background-color: var(--bg-color);
+      color: var(--text-main);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    header {
+      background: var(--panel-bg);
+      border-bottom: 1px solid var(--border-color);
+      padding: 0.75rem 1.25rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    header h1 {
+      font-size: 1.2rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    button {
+      background: var(--panel-bg);
+      border: 1px solid var(--border-color);
+      color: var(--text-main);
+      padding: 0.45rem 0.75rem;
+      border-radius: 0.5rem;
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      transition: all 0.15s ease;
+    }
+
+    button:hover {
+      background: #f1f5f9;
+    }
+
+    button.active {
+      background: var(--primary);
+      color: #ffffff;
+      border-color: var(--primary);
+    }
+
+    button.primary-btn {
+      background: var(--primary);
+      color: #ffffff;
+      border-color: var(--primary);
+    }
+
+    button.primary-btn:hover {
+      background: var(--primary-hover);
+    }
+
+    button.danger-btn {
+      color: var(--danger);
+      border-color: #fecaca;
+    }
+
+    button.danger-btn:hover {
+      background: #fef2f2;
+    }
+
+    .workspace {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .sidebar {
+      width: 260px;
+      background: var(--panel-bg);
+      border-right: 1px solid var(--border-color);
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+      overflow-y: auto;
+    }
+
+    .control-group h2 {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 0.6rem;
+    }
+
+    .tool-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0.5rem;
+    }
+
+    .tool-btn {
+      justify-content: center;
+      padding: 0.6rem 0.5rem;
+    }
+
+    .prop-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 0.65rem;
+      font-size: 0.85rem;
+    }
+
+    input[type="color"] {
+      width: 36px;
+      height: 28px;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      cursor: pointer;
+      background: none;
+      padding: 1px;
+    }
+
+    input[type="range"] {
+      width: 110px;
+      cursor: pointer;
+    }
+
+    .canvas-container {
+      flex: 1;
+      position: relative;
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 20px 20px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    canvas {
+      background: #ffffff;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+      border-radius: 8px;
+      cursor: crosshair;
+      max-width: 100%;
+      max-height: 100%;
+    }
+
+    .status-toast {
+      position: fixed;
+      bottom: 1rem;
+      right: 1rem;
+      background: #1e293b;
+      color: #fff;
+      padding: 0.6rem 1rem;
+      border-radius: 0.5rem;
+      font-size: 0.85rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+
+    .status-toast.show {
+      opacity: 1;
+    }
+
+    @media (max-width: 768px) {
+      .workspace {
+        flex-direction: column-reverse;
+      }
+      .sidebar {
+        width: 100%;
+        max-height: 42vh;
+        border-right: none;
+        border-top: 1px solid var(--border-color);
+        padding: 0.75rem;
+        gap: 0.85rem;
+      }
+      .tool-grid {
+        grid-template-columns: repeat(4, 1fr);
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <h1>🎨 Figuur Maker</h1>
+    <div class="header-actions">
+      <button id="btnUndo" title="Laatste actie ongedaan maken">↩️ Ongedaan maken</button>
+      <button id="btnDelete" class="danger-btn" title="Geselecteerd figuur verwijderen">🗑️ Verwijder</button>
+      <button id="btnClear" class="danger-btn" title="Hele canvas wissen">🧹 Wissen</button>
+      <button id="btnDownload" class="primary-btn" title="Opslaan als PNG afbeelding">💾 Opslaan</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="control-group">
+        <h2>Gereedschap & Vormen</h2>
+        <div class="tool-grid">
+          <button class="tool-btn active" data-tool="select">👆 Verplaats</button>
+          <button class="tool-btn" data-tool="rect">⬜ Rechthoek</button>
+          <button class="tool-btn" data-tool="circle">⚪ Cirkel</button>
+          <button class="tool-btn" data-tool="triangle">🔺 Driehoek</button>
+          <button class="tool-btn" data-tool="star">⭐ Ster</button>
+          <button class="tool-btn" data-tool="hexagon">⬡ Zeshoek</button>
+          <button class="tool-btn" data-tool="line">📏 Lijn</button>
+          <button class="tool-btn" data-tool="freehand">✏️ Vrij</button>
+        </div>
+      </div>
+
+      <div class="control-group">
+        <h2>Stijl & Kleuren</h2>
+        <div class="prop-row">
+          <label for="fillColor">Vulkleur</label>
+          <input type="color" id="fillColor" value="#3b82f6">
+        </div>
+        <div class="prop-row">
+          <label for="noFill">Geen vulling</label>
+          <input type="checkbox" id="noFill">
+        </div>
+        <div class="prop-row">
+          <label for="strokeColor">Lijnkleur</label>
+          <input type="color" id="strokeColor" value="#1e293b">
+        </div>
+        <div class="prop-row">
+          <label for="lineWidth">Lijndikte (<span id="lineWidthVal">3</span>px)</label>
+          <input type="range" id="lineWidth" min="1" max="20" value="3">
+        </div>
+        <div class="prop-row">
+          <label for="opacity">Dekking (<span id="opacityVal">100</span>%)</label>
+          <input type="range" id="opacity" min="10" max="100" value="100">
+        </div>
+      </div>
+
+      <div class="control-group">
+        <h2>Volgorde</h2>
+        <div class="tool-grid">
+          <button id="btnFront">⬆️ Naar voren</button>
+          <button id="btnBack">⬇️ Naar achteren</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="canvas-container" id="canvasContainer">
+      <canvas id="drawCanvas"></canvas>
+    </main>
+  </div>
+
+  <div class="status-toast" id="toast"></div>
+
+  <script>
+    const canvas = document.getElementById('drawCanvas');
+    const ctx = canvas.getContext('2d');
+    const container = document.getElementById('canvasContainer');
+
+    // State
+    let shapes = [];
+    let history = [];
+    let currentTool = 'select';
+    let isDrawing = false;
+    let startX = 0;
+    let startY = 0;
+    let currentShape = null;
+    let selectedIndex = -1;
+    let dragOffsetX = 0;
+    let dragOffsetY = 0;
+
+    // Controls
+    const fillColorInput = document.getElementById('fillColor');
+    const noFillInput = document.getElementById('noFill');
+    const strokeColorInput = document.getElementById('strokeColor');
+    const lineWidthInput = document.getElementById('lineWidth');
+    const lineWidthVal = document.getElementById('lineWidthVal');
+    const opacityInput = document.getElementById('opacity');
+    const opacityVal = document.getElementById('opacityVal');
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    function resizeCanvas() {
+      const padding = 32;
+      const w = Math.max(300, container.clientWidth - padding);
+      const h = Math.max(250, container.clientHeight - padding);
+      canvas.width = w;
+      canvas.height = h;
+      render();
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+
+    // Save state for Undo
+    function saveHistory() {
+      history.push(JSON.stringify(shapes));
+      if (history.length > 30) history.shift();
+    }
+
+    // Tool switching
+    document.querySelectorAll('.tool-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentTool = btn.dataset.tool;
+        selectedIndex = -1;
+        canvas.style.cursor = currentTool === 'select' ? 'default' : 'crosshair';
+        render();
+      });
+    });
+
+    // Live property updates for selected shape
+    function updateSelectedProps() {
+      lineWidthVal.textContent = lineWidthInput.value;
+      opacityVal.textContent = opacityInput.value;
+      if (selectedIndex !== -1 && shapes[selectedIndex]) {
+        const s = shapes[selectedIndex];
+        s.fillColor = fillColorInput.value;
+        s.noFill = noFillInput.checked;
+        s.strokeColor = strokeColorInput.value;
+        s.lineWidth = parseInt(lineWidthInput.value, 10);
+        s.opacity = parseInt(opacityInput.value, 10) / 100;
+        render();
+      }
+    }
+
+    [fillColorInput, noFillInput, strokeColorInput, lineWidthInput, opacityInput].forEach(el => {
+      el.addEventListener('input', updateSelectedProps);
+    });
+
+    // Coordinate helper for mouse & touch
+    function getCoords(e) {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      return {
+        x: clientX - rect.left,
+        y: clientY - rect.top
+      };
+    }
+
+    // Draw individual shape
+    function drawShape(s, isSelected = false) {
+      ctx.save();
+      ctx.globalAlpha = s.opacity;
+      ctx.fillStyle = s.fillColor;
+      ctx.strokeStyle = s.strokeColor;
+      ctx.lineWidth = s.lineWidth;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      const w = s.x2 - s.x1;
+      const h = s.y2 - s.y1;
+      const cx = s.x1 + w / 2;
+      const cy = s.y1 + h / 2;
+      const rx = Math.abs(w / 2);
+      const ry = Math.abs(h / 2);
+
+      ctx.beginPath();
+
+      if (s.type === 'rect') {
+        ctx.rect(s.x1, s.y1, w, h);
+      } else if (s.type === 'circle') {
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      } else if (s.type === 'triangle') {
+        ctx.moveTo(cx, s.y1);
+        ctx.lineTo(s.x2, s.y2);
+        ctx.lineTo(s.x1, s.y2);
+        ctx.closePath();
+      } else if (s.type === 'star') {
+        const spikes = 5;
+        const outerR = Math.min(rx, ry);
+        const innerR = outerR * 0.45;
+        let rot = (Math.PI / 2) * 3;
+        const step = Math.PI / spikes;
+        ctx.moveTo(cx, cy - outerR);
+        for (let i = 0; i < spikes; i++) {
+          ctx.lineTo(cx + Math.cos(rot) * outerR, cy + Math.sin(rot) * outerR);
+          rot += step;
+          ctx.lineTo(cx + Math.cos(rot) * innerR, cy + Math.sin(rot) * innerR);
+          rot += step;
+        }
+        ctx.closePath();
+      } else if (s.type === 'hexagon') {
+        const radius = Math.min(rx, ry);
+        for (let i = 0; i < 6; i++) {
+          const angle = (Math.PI / 3) * i - Math.PI / 2;
+          const px = cx + radius * Math.cos(angle);
+          const py = cy + radius * Math.sin(angle);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      } else if (s.type === 'line') {
+        ctx.moveTo(s.x1, s.y1);
+        ctx.lineTo(s.x2, s.y2);
+      } else if (s.type === 'freehand' && s.points && s.points.length > 0) {
+        ctx.moveTo(s.points[0].x, s.points[0].y);
+        for (let i = 1; i < s.points.length; i++) {
+          ctx.lineTo(s.points[i].x, s.points[i].y);
+        }
+      }
+
+      if (!s.noFill && s.type !== 'line' && s.type !== 'freehand') {
+        ctx.fill();
+      }
+      if (s.lineWidth > 0) {
+        ctx.stroke();
+      }
+
+      // Selection bounding box
+      if (isSelected) {
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#3b82f6';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 5]);
+        const box = getBoundingBox(s);
+        ctx.strokeRect(box.minX - 6, box.minY - 6, (box.maxX - box.minX) + 12, (box.maxY - box.minY) + 12);
+      }
+
+      ctx.restore();
+    }
+
+    function getBoundingBox(s) {
+      if (s.type === 'freehand' && s.points && s.points.length > 0) {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        s.points.forEach(p => {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        });
+        return { minX, minY, maxX, maxY };
+      }
+      return {
+        minX: Math.min(s.x1, s.x2),
+        minY: Math.min(s.y1, s.y2),
+        maxX: Math.max(s.x1, s.x2),
+        maxY: Math.max(s.y1, s.y2)
+      };
+    }
+
+    function hitTest(s, x, y) {
+      const box = getBoundingBox(s);
+      const pad = 10;
+      return x >= box.minX - pad && x <= box.maxX + pad && y >= box.minY - pad && y <= box.maxY + pad;
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      shapes.forEach((s, idx) => drawShape(s, idx === selectedIndex));
+      if (currentShape) {
+        drawShape(currentShape, false);
+      }
+    }
+
+    function startAction(e) {
+      const { x, y } = getCoords(e);
+      startX = x;
+      startY = y;
+
+      if (currentTool === 'select') {
+        selectedIndex = -1;
+        for (let i = shapes.length - 1; i >= 0; i--) {
+          if (hitTest(shapes[i], x, y)) {
+            selectedIndex = i;
+            const s = shapes[i];
+            fillColorInput.value = s.fillColor;
+            noFillInput.checked = s.noFill;
+            strokeColorInput.value = s.strokeColor;
+            lineWidthInput.value = s.lineWidth;
+            lineWidthVal.textContent = s.lineWidth;
+            opacityInput.value = Math.round(s.opacity * 100);
+            opacityVal.textContent = Math.round(s.opacity * 100);
+            saveHistory();
+            isDrawing = true;
+            dragOffsetX = x;
+            dragOffsetY = y;
+            break;
+          }
+        }
+        render();
+        return;
+      }
+
+      saveHistory();
+      isDrawing = true;
+      currentShape = {
+        type: currentTool,
+        x1: x,
+        y1: y,
+        x2: x,
+        y2: y,
+        points: currentTool === 'freehand' ? [{ x, y }] : null,
+        fillColor: fillColorInput.value,
+        noFill: noFillInput.checked,
+        strokeColor: strokeColorInput.value,
+        lineWidth: parseInt(lineWidthInput.value, 10),
+        opacity: parseInt(opacityInput.value, 10) / 100
+      };
+      render();
+    }
+
+    function moveAction(e) {
+      if (!isDrawing) return;
+      const { x, y } = getCoords(e);
+
+      if (currentTool === 'select' && selectedIndex !== -1) {
+        const dx = x - dragOffsetX;
+        const dy = y - dragOffsetY;
+        const s = shapes[selectedIndex];
+        if (s.type === 'freehand' && s.points) {
+          s.points.forEach(p => { p.x += dx; p.y += dy; });
+        } else {
+          s.x1 += dx;
+          s.y1 += dy;
+          s.x2 += dx;
+          s.y2 += dy;
+        }
+        dragOffsetX = x;
+        dragOffsetY = y;
+        render();
+        return;
+      }
+
+      if (currentShape) {
+        if (currentShape.type === 'freehand') {
+          currentShape.points.push({ x, y });
+        } else {
+          currentShape.x2 = x;
+          currentShape.y2 = y;
+        }
+        render();
+      }
+    }
+
+    function endAction() {
+      if (!isDrawing) return;
+      isDrawing = false;
+
+      if (currentShape) {
+        const w = Math.abs(currentShape.x2 - currentShape.x1);
+        const h = Math.abs(currentShape.y2 - currentShape.y1);
+        if (currentShape.type === 'freehand' || w > 4 || h > 4) {
+          shapes.push(currentShape);
+        }
+        currentShape = null;
+        render();
+      }
+    }
+
+    // Mouse & Touch listeners
+    canvas.addEventListener('mousedown', startAction);
+    canvas.addEventListener('mousemove', moveAction);
+    window.addEventListener('mouseup', endAction);
+
+    canvas.addEventListener('touchstart', (e) => { e.preventDefault(); startAction(e); }, { passive: false });
+    canvas.addEventListener('touchmove', (e) => { e.preventDefault(); moveAction(e); }, { passive: false });
+    window.addEventListener('touchend', endAction);
+
+    // Header & Layer Buttons
+    document.getElementById('btnUndo').addEventListener('click', () => {
+      if (history.length > 0) {
+        shapes = JSON.parse(history.pop());
+        selectedIndex = -1;
+        render();
+        showToast('Actie ongedaan gemaakt');
+      }
+    });
+
+    document.getElementById('btnDelete').addEventListener('click', () => {
+      if (selectedIndex !== -1) {
+        saveHistory();
+        shapes.splice(selectedIndex, 1);
+        selectedIndex = -1;
+        render();
+        showToast('Figuur verwijderd');
+      } else {
+        showToast('Selecteer eerst een figuur');
+      }
+    });
+
+    document.getElementById('btnClear').addEventListener('click', () => {
+      if (shapes.length > 0) {
+        saveHistory();
+        shapes = [];
+        selectedIndex = -1;
+        render();
+        showToast('Canvas gewist');
+      }
+    });
+
+    document.getElementById('btnFront').addEventListener('click', () => {
+      if (selectedIndex !== -1 && selectedIndex < shapes.length - 1) {
+        saveHistory();
+        const item = shapes.splice(selectedIndex, 1)[0];
+        shapes.push(item);
+        selectedIndex = shapes.length - 1;
+        render();
+      }
+    });
+
+    document.getElementById('btnBack').addEventListener('click', () => {
+      if (selectedIndex > 0) {
+        saveHistory();
+        const item = shapes.splice(selectedIndex, 1)[0];
+        shapes.unshift(item);
+        selectedIndex = 0;
+        render();
+      }
+    });
+
+    document.getElementById('btnDownload').addEventListener('click', () => {
+      const prevSelected = selectedIndex;
+      selectedIndex = -1;
+      render();
+      const link = document.createElement('a');
+      link.download = 'mijn-figuur.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+      selectedIndex = prevSelected;
+      render();
+      showToast('Afbeelding gedownload!');
+    });
+
+    window.onload = resizeCanvas;
+  </script>
+</body>
+</html>
+
+
